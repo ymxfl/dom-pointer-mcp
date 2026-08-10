@@ -28,6 +28,7 @@ describe('checkReachability', () => {
     mockWs.onopen!();
     await expect(resultPromise).resolves.toBe(true);
     expect(mockWs.close).toHaveBeenCalled();
+    expect(WebSocket).toHaveBeenCalledWith('ws://127.0.0.1:7007/ws');
   });
 
   it('resolves false when WebSocket onerror fires', async () => {

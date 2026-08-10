@@ -9,6 +9,10 @@ import { t, setLocale, getLocale } from '../i18n';
 
 const ALL_MODIFIER_KEYS: ModifierKey[] = ['Alt', 'Ctrl', 'Meta'];
 
+type AutomationStatus = {
+  readonly connected: boolean;
+};
+
 export default class PopupManagerService {
   private enabledInput: HTMLInputElement;
 
@@ -204,6 +208,9 @@ export default class PopupManagerService {
         trigger: {
           modifierKey: this.triggerKeySelect.value as ModifierKey,
         },
+        browserAutomation: {
+          enabled: true,
+        },
       };
 
       await ConfigStorageService.save(config);
@@ -279,12 +286,34 @@ export default class PopupManagerService {
 
     this.setStatus('checking', t('popup.serverChecking'));
     const reachable = await checkReachability(port);
+    if (!reachable) {
+      this.setStatus('unreachable', t('popup.serverUnreachable', { port }));
+      return;
+    }
+    const automation = await this.requestAutomationReconnect();
     this.setStatus(
-      reachable ? 'reachable' : 'unreachable',
-      reachable
+      automation.connected ? 'reachable' : 'checking',
+      automation.connected
         ? t('popup.serverReachable', { port })
-        : t('popup.serverUnreachable', { port }),
+        : t('popup.serverAutomationPending', { port }),
     );
+  }
+
+  private async requestAutomationReconnect(): Promise<AutomationStatus> {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage({ type: 'RECONNECT_AUTOMATION' }, (response: unknown) => {
+        if (
+          typeof response === 'object'
+          && response !== null
+          && 'connected' in response
+          && typeof response.connected === 'boolean'
+        ) {
+          resolve({ connected: response.connected });
+          return;
+        }
+        resolve({ connected: false });
+      });
+    });
   }
 
   private setStatus(state: ReachabilityState, text: string): void {

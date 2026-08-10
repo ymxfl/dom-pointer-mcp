@@ -16,7 +16,7 @@ export async function checkReachability(
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(`ws://localhost:${port}`);
+      ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     } catch {
       finish(false);
       return;

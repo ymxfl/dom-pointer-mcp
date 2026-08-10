@@ -6,7 +6,7 @@ import ToastService from './services/toast-service';
 import { setLocale, t } from './i18n';
 import logger from './utils/logger';
 
-logger.debug('🌍 DOM Pointer MCP content script loaded');
+logger.debug('🌍 DOM Pointer content script loaded');
 
 let pointer: ElementPointerService | null = null;
 let historyDrawer: HistoryDrawerService | null = null;

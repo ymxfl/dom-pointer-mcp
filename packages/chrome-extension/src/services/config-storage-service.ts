@@ -1,13 +1,17 @@
 import defaultConfig, { ExtensionConfig } from '../utils/config';
 import logger from '../utils/logger';
 
-const STORAGE_KEY = 'dom_pointer_mcp_config';
+const STORAGE_KEY = 'dom_pointer_config';
+const LEGACY_STORAGE_KEY = 'dom_pointer_mcp_config';
+const LEGACY_DEFAULT_PORT = 7007;
 
 export default class ConfigStorageService {
   static async load(): Promise<ExtensionConfig> {
     try {
-      const result = await chrome.storage.sync.get(STORAGE_KEY);
-      const stored = result[STORAGE_KEY];
+      const result = await chrome.storage.sync.get([STORAGE_KEY, LEGACY_STORAGE_KEY]);
+      const current = result[STORAGE_KEY];
+      const legacy = result[LEGACY_STORAGE_KEY];
+      const stored = current ?? legacy;
 
       if (stored) {
         const config = {
@@ -17,7 +21,17 @@ export default class ConfigStorageService {
           logger: { ...defaultConfig.logger, ...stored.logger },
           behavior: { ...defaultConfig.behavior, ...stored.behavior },
           trigger: { ...defaultConfig.trigger, ...stored.trigger },
+          browserAutomation: {
+            ...defaultConfig.browserAutomation,
+            ...stored.browserAutomation,
+          },
         };
+        if (!current) {
+          if (config.websocket.port === LEGACY_DEFAULT_PORT) {
+            config.websocket.port = defaultConfig.websocket.port;
+          }
+          await chrome.storage.sync.set({ [STORAGE_KEY]: config });
+        }
         logger.debug('📁 Config loaded from storage:', config);
         return config;
       }

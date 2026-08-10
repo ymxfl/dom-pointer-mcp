@@ -19,12 +19,14 @@ describe('i18n', () => {
   });
 
   it('interpolates params', () => {
-    expect(t('popup.serverReachable', { port: 7007 })).toBe('端口 7007 可达');
+    expect(t('popup.serverReachable', { port: 17007 }))
+      .toBe('daemon 与浏览器自动化已连接（端口 17007）');
   });
 
   it('interpolates params in English', () => {
     setLocale('en');
-    expect(t('popup.serverReachable', { port: 8080 })).toBe('Reachable on port 8080');
+    expect(t('popup.serverReachable', { port: 8080 }))
+      .toBe('Daemon and browser automation connected (port 8080)');
   });
 
   it('returns key as fallback for unknown key', () => {

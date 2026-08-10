@@ -64,8 +64,14 @@ function makeSelection(): RawPointedSelection {
   };
 }
 
+function sentMessage(socket: RWSInstance, type: PointerMessageType) {
+  const call = socket.send.mock.calls.find(([raw]) => JSON.parse(String(raw)).type === type);
+  if (!call) throw new Error(`message not sent: ${type}`);
+  return JSON.parse(String(call[0]));
+}
+
 function acknowledgeSelection(socket: RWSInstance, selectionId = 'sel_ack'): void {
-  const sent = JSON.parse(socket.send.mock.calls[0][0]);
+  const sent = sentMessage(socket, PointerMessageType.SELECTION_SENT);
   socket.emit('message', {
     data: JSON.stringify({
       type: PointerMessageType.SELECTION_ACK,
@@ -107,7 +113,7 @@ describe('ElementSenderService', () => {
 
     await expect(promise).resolves.toMatchObject({ selectionId: 'sel_ack' });
 
-    expect(sock.send).toHaveBeenCalledTimes(1);
+    expect(sock.send).toHaveBeenCalledTimes(2);
     expect(status).toHaveBeenCalledWith(ConnectionStatus.SENT);
     expect(status).not.toHaveBeenCalledWith(ConnectionStatus.ERROR, expect.anything());
     expect(createdSockets).toHaveLength(1); // no reconnect
@@ -142,12 +148,12 @@ describe('ElementSenderService', () => {
 
     await promise;
 
-    expect(first.send).toHaveBeenCalledTimes(1);
-    expect(second.send).toHaveBeenCalledTimes(1);
+    expect(first.send).toHaveBeenCalledTimes(2);
+    expect(second.send).toHaveBeenCalledTimes(2);
     expect(status).toHaveBeenCalledWith(ConnectionStatus.SENT);
     expect(status).not.toHaveBeenCalledWith(ConnectionStatus.ERROR, expect.anything());
-    const firstRequest = JSON.parse(first.send.mock.calls[0][0]);
-    const secondRequest = JSON.parse(second.send.mock.calls[0][0]);
+    const firstRequest = sentMessage(first, PointerMessageType.SELECTION_SENT);
+    const secondRequest = sentMessage(second, PointerMessageType.SELECTION_SENT);
     expect(secondRequest.data.requestId).toBe(firstRequest.data.requestId);
   });
 
@@ -190,7 +196,7 @@ describe('ElementSenderService', () => {
     sock.emit('open');
     await flushMicrotasks();
 
-    const sent = JSON.parse(sock.send.mock.calls[0][0]);
+    const sent = sentMessage(sock, PointerMessageType.HISTORY_LIST_REQUEST);
     expect(sent.type).toBe(PointerMessageType.HISTORY_LIST_REQUEST);
     expect(sent.data.requestId).toEqual(expect.any(String));
 
@@ -227,7 +233,7 @@ describe('ElementSenderService', () => {
     sock.emit('open');
     await flushMicrotasks();
 
-    const sent = JSON.parse(sock.send.mock.calls[0][0]);
+    const sent = sentMessage(sock, PointerMessageType.HISTORY_CLEAR_REQUEST);
     expect(sent.type).toBe(PointerMessageType.HISTORY_CLEAR_REQUEST);
     expect(sent.data.selectionId).toBe('sel_1');
 

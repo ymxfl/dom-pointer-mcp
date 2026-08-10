@@ -1,83 +1,127 @@
-import ReconnectingWebSocket from 'reconnecting-websocket';
+import type ReconnectingWebSocket from 'reconnecting-websocket';
 import {
-  RawPointedSelection,
-  PointerMessage,
-  PointerMessageType,
   ConnectionStatus,
-  PointerHistoryListResponse,
-  PointerHistoryGetResponse,
-  PointerHistoryClearResponse,
-  PointerSelectionAck,
+  type BrowserCommand,
+  type BrowserEvent,
+  type BrowserResult,
+  type PointerHistoryClearResponse,
+  type PointerHistoryGetResponse,
+  type PointerHistoryListResponse,
+  type PointerMessage,
+  PointerMessageType,
+  type PointerSelectionAck,
+  type RawPointedSelection,
 } from '@dom-pointer-mcp/shared/types';
 import logger from '../utils/logger';
+import {
+  PointerSocketTransport,
+  type StatusCallback,
+} from './pointer-socket-transport';
+
+export type { StatusCallback } from './pointer-socket-transport';
+
+type MessageListener = NonNullable<ReconnectingWebSocket['onmessage']>;
+type CloseListener = NonNullable<ReconnectingWebSocket['onclose']>;
+type ErrorListener = NonNullable<ReconnectingWebSocket['onerror']>;
+
+type RequestListeners = {
+  message?: MessageListener;
+  close?: CloseListener;
+  error?: ErrorListener;
+};
+
+type RequestOptions = {
+  readonly requestId?: string;
+  readonly statusCallback?: StatusCallback;
+  readonly timeoutMessage?: string;
+};
+
+type PointerRequest = {
+  readonly requestType: PointerMessageType;
+  readonly responseType: PointerMessageType;
+  readonly data: object;
+  readonly port: number;
+  readonly options?: RequestOptions;
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
-export type StatusCallback = (status: ConnectionStatus, error?: string) => void;
-
-interface RequestOptions {
-  requestId?: string;
-  statusCallback?: StatusCallback;
-  timeoutMessage?: string;
+function removeRequestListeners(
+  socket: ReconnectingWebSocket,
+  listeners: RequestListeners,
+): void {
+  if (listeners.message) socket.removeEventListener('message', listeners.message);
+  if (listeners.close) socket.removeEventListener('close', listeners.close);
+  if (listeners.error) socket.removeEventListener('error', listeners.error);
 }
 
 export class ElementSenderService {
-  private ws: ReconnectingWebSocket | null = null;
-
-  private currentPort: number | null = null;
-
-  private idleTimeout: NodeJS.Timeout | null = null;
-
-  private readonly IDLE_DURATION = 10000; // 10 seconds of inactivity
-
-  private readonly CONNECTION_TIMEOUT = 10000; // 5 seconds to wait for connection
-
-  private readonly MAX_RECONNECTION_DELAY = 10000; // 10 seconds max delay
-
-  private readonly MIN_RECONNECTION_DELAY = 1000; // 1 second min delay
-
-  private readonly RECONNECTION_DELAY_GROW_FACTOR = 1.5; // Exponential backoff factor
-
-  private readonly MAX_RETRIES = 10; // Maximum connection retry attempts
+  private readonly socketTransport = new PointerSocketTransport();
 
   private readonly SEND_RETRY_MAX_ATTEMPTS = 5;
 
-  private readonly SEND_RETRY_INTERVAL = 1000; // 1s between attempts
+  private readonly SEND_RETRY_INTERVAL = 1000;
 
   private readonly REQUEST_TIMEOUT = 5000;
+
+  onBrowserCommand(handler: (command: BrowserCommand) => void): void {
+    this.socketTransport.onBrowserCommand(handler);
+  }
+
+  keepAlive(enabled: boolean): void {
+    this.socketTransport.keepAlive(enabled);
+  }
+
+  async connect(port: number): Promise<boolean> {
+    return this.socketTransport.connect(port);
+  }
+
+  disconnect(): void {
+    this.socketTransport.disconnect();
+  }
+
+  async sendBrowserResult(result: BrowserResult, port: number): Promise<void> {
+    await this.socketTransport.sendBrowserResult(result, port);
+  }
+
+  async sendBrowserEvent(event: BrowserEvent, port: number): Promise<void> {
+    await this.socketTransport.sendBrowserEvent(event, port);
+  }
+
+  get connected(): boolean {
+    return this.socketTransport.connected;
+  }
 
   async sendSelection(
     selection: RawPointedSelection,
     port: number,
     statusCallback?: StatusCallback,
   ): Promise<PointerSelectionAck> {
-    this.clearIdleTimer();
     const requestId = this.createRequestId();
     let lastError: Error | null = null;
 
     for (let attempt = 0; attempt < this.SEND_RETRY_MAX_ATTEMPTS; attempt += 1) {
       if (attempt > 0) {
-        this.disconnect();
+        this.socketTransport.disconnect();
         statusCallback?.(ConnectionStatus.CONNECTING);
         await sleep(this.SEND_RETRY_INTERVAL);
       }
-
       try {
-        const ack = await this.sendRequest<PointerSelectionAck>(
-          PointerMessageType.SELECTION_SENT,
-          PointerMessageType.SELECTION_ACK,
-          selection,
+        const ack = await this.sendRequest<PointerSelectionAck>({
+          requestType: PointerMessageType.SELECTION_SENT,
+          responseType: PointerMessageType.SELECTION_ACK,
+          data: selection,
           port,
-          {
+          options: {
             requestId,
             statusCallback,
             timeoutMessage: 'Selection acknowledgment timeout',
           },
-        );
+        });
         if (!ack.success || !ack.selectionId) {
-          throw new Error(ack.error ?? 'Server failed to persist selection');
+          throw new Error(ack.error ?? 'Daemon failed to persist selection');
         }
         statusCallback?.(ConnectionStatus.SENT);
         return ack;
@@ -87,281 +131,112 @@ export class ElementSenderService {
       }
     }
 
-    const error = new Error(`Failed to send after ${this.SEND_RETRY_MAX_ATTEMPTS} attempts: ${lastError?.message ?? 'unknown error'}`);
-    statusCallback?.(
-      ConnectionStatus.ERROR,
-      error.message,
+    const detail = lastError?.message ?? 'unknown error';
+    const error = new Error(
+      `Failed to send after ${this.SEND_RETRY_MAX_ATTEMPTS} attempts: ${detail}`,
     );
-    this.disconnect();
+    statusCallback?.(ConnectionStatus.ERROR, error.message);
+    this.socketTransport.disconnect();
     throw error;
   }
 
   async listHistory(port: number): Promise<PointerHistoryListResponse> {
-    return this.sendRequest<PointerHistoryListResponse>(
-      PointerMessageType.HISTORY_LIST_REQUEST,
-      PointerMessageType.HISTORY_LIST_RESPONSE,
-      {},
+    return this.sendRequest({
+      requestType: PointerMessageType.HISTORY_LIST_REQUEST,
+      responseType: PointerMessageType.HISTORY_LIST_RESPONSE,
+      data: {},
       port,
-    );
+    });
   }
 
   async getHistorySelection(
     selectionId: string,
     port: number,
   ): Promise<PointerHistoryGetResponse> {
-    return this.sendRequest<PointerHistoryGetResponse>(
-      PointerMessageType.HISTORY_GET_REQUEST,
-      PointerMessageType.HISTORY_GET_RESPONSE,
-      { selectionId },
+    return this.sendRequest({
+      requestType: PointerMessageType.HISTORY_GET_REQUEST,
+      responseType: PointerMessageType.HISTORY_GET_RESPONSE,
+      data: { selectionId },
       port,
-    );
+    });
   }
 
   async clearHistory(
     selectionId: string | undefined,
     port: number,
   ): Promise<PointerHistoryClearResponse> {
-    return this.sendRequest<PointerHistoryClearResponse>(
-      PointerMessageType.HISTORY_CLEAR_REQUEST,
-      PointerMessageType.HISTORY_CLEAR_RESPONSE,
-      selectionId ? { selectionId } : {},
+    return this.sendRequest({
+      requestType: PointerMessageType.HISTORY_CLEAR_REQUEST,
+      responseType: PointerMessageType.HISTORY_CLEAR_RESPONSE,
+      data: selectionId ? { selectionId } : {},
       port,
-    );
+    });
   }
 
   private async sendRequest<T extends { requestId: string }>(
-    requestType: PointerMessageType,
-    responseType: PointerMessageType,
-    data: Record<string, any>,
-    port: number,
-    options: RequestOptions = {},
+    request: PointerRequest,
   ): Promise<T> {
-    this.clearIdleTimer();
-    const connected = await this.ensureConnection(port, options.statusCallback);
-    if (!connected) {
-      throw new Error('Connection timeout');
-    }
-
+    const {
+      requestType,
+      responseType,
+      data,
+      port,
+      options = {},
+    } = request;
+    const socket = await this.socketTransport.acquire(port, options.statusCallback);
     const requestId = options.requestId ?? this.createRequestId();
     options.statusCallback?.(ConnectionStatus.SENDING);
     try {
       return await new Promise<T>((resolve, reject) => {
-        if (!this.ws) {
-          reject(new Error('WebSocket is not connected'));
-          return;
-        }
-
-        const { ws } = this;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-
-        function onClose() {
-          if (timer) clearTimeout(timer);
-          // eslint-disable-next-line @typescript-eslint/no-use-before-define
-          ws.removeEventListener('message', onMessage);
-          // eslint-disable-next-line @typescript-eslint/no-use-before-define
-          ws.removeEventListener('error', onError);
-          reject(new Error('WebSocket closed'));
-        }
-
-        function onError() {
-          if (timer) clearTimeout(timer);
-          // eslint-disable-next-line @typescript-eslint/no-use-before-define
-          ws.removeEventListener('message', onMessage);
-          ws.removeEventListener('close', onClose);
-          reject(new Error('WebSocket error'));
-        }
-
-        function onMessage(event: MessageEvent) {
-          try {
-            const message: PointerMessage = JSON.parse(String(event.data));
-            if (message.type !== responseType || message.data?.requestId !== requestId) {
-              return;
-            }
-            if (timer) clearTimeout(timer);
-            ws.removeEventListener('message', onMessage);
-            ws.removeEventListener('close', onClose);
-            ws.removeEventListener('error', onError);
-            resolve(message.data as T);
-          } catch (error) {
-            if (timer) clearTimeout(timer);
-            ws.removeEventListener('message', onMessage);
-            ws.removeEventListener('close', onClose);
-            ws.removeEventListener('error', onError);
-            reject(error);
-          }
-        }
-
-        ws.addEventListener('message', onMessage);
-        ws.addEventListener('close', onClose);
-        ws.addEventListener('error', onError);
-
-        timer = setTimeout(() => {
-          // eslint-disable-next-line @typescript-eslint/no-use-before-define
-          ws.removeEventListener('message', onMessage);
-          ws.removeEventListener('close', onClose);
-          ws.removeEventListener('error', onError);
+        const listeners: RequestListeners = {};
+        const timeout = setTimeout(() => {
+          removeRequestListeners(socket, listeners);
           reject(new Error(options.timeoutMessage ?? 'History request timeout'));
         }, this.REQUEST_TIMEOUT);
-
-        const message: PointerMessage = {
-          type: requestType,
-          data: { ...data, requestId },
-          timestamp: Date.now(),
+        const finish = (): void => {
+          clearTimeout(timeout);
+          removeRequestListeners(socket, listeners);
         };
+        listeners.close = () => {
+          finish();
+          reject(new Error('WebSocket closed'));
+        };
+        listeners.error = () => {
+          finish();
+          reject(new Error('WebSocket error'));
+        };
+        listeners.message = (event) => {
+          try {
+            const message: PointerMessage = JSON.parse(String(event.data));
+            if (message.type !== responseType || message.data?.requestId !== requestId) return;
+            finish();
+            resolve(message.data as T);
+          } catch (error) {
+            finish();
+            reject(error);
+          }
+        };
+        socket.addEventListener('message', listeners.message);
+        socket.addEventListener('close', listeners.close);
+        socket.addEventListener('error', listeners.error);
         try {
-          ws.send(JSON.stringify(message));
+          socket.send(JSON.stringify({
+            type: requestType,
+            data: { ...data, requestId },
+            timestamp: Date.now(),
+          }));
         } catch (error) {
-          if (timer) clearTimeout(timer);
-          ws.removeEventListener('message', onMessage);
-          ws.removeEventListener('close', onClose);
-          ws.removeEventListener('error', onError);
-          reject(error);
+          finish();
+          reject(error instanceof Error ? error : new Error('WebSocket send failed'));
         }
       });
     } finally {
-      if (this.isConnected) {
-        this.startIdleTimer();
-      } else {
-        this.disconnect();
-      }
+      this.socketTransport.release();
     }
   }
 
   private createRequestId(): string {
     return globalThis.crypto?.randomUUID?.()
       ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  private handlePortChange(port: number, statusCallback?: StatusCallback): boolean {
-    if (!port || port <= 0 || port > 65535) {
-      statusCallback?.(ConnectionStatus.ERROR, 'Invalid port number');
-      return false;
-    }
-
-    const portInitialization = this.currentPort === null;
-
-    if (portInitialization) {
-      this.currentPort = port;
-      return true;
-    }
-
-    const portChanged = this.currentPort !== port;
-
-    // Check if port changed - if so, disconnect old connection
-    if (portChanged) {
-      logger.info(`Port changed from ${this.currentPort} to ${port}, reconnecting...`);
-      this.disconnect();
-      this.currentPort = port;
-    }
-
-    return true;
-  }
-
-  private async ensureConnection(port: number, statusCallback?: StatusCallback): Promise<boolean> {
-    // Handle port change or initialization
-    const portHandled = this.handlePortChange(port, statusCallback);
-    if (!portHandled) return false;
-
-    // Create connection if needed
-    if (!this.isConnected) {
-      statusCallback?.(ConnectionStatus.CONNECTING);
-
-      // Create ReconnectingWebSocket with options
-      this.ws = new ReconnectingWebSocket(`ws://localhost:${port}`, [], {
-        maxReconnectionDelay: this.MAX_RECONNECTION_DELAY,
-        minReconnectionDelay: this.MIN_RECONNECTION_DELAY,
-        reconnectionDelayGrowFactor: this.RECONNECTION_DELAY_GROW_FACTOR,
-        connectionTimeout: this.CONNECTION_TIMEOUT,
-        maxRetries: this.MAX_RETRIES,
-      });
-
-      this.setupHandlers();
-
-      // Wait for connection to open
-      const connected = await this.waitForConnection();
-      if (!connected) {
-        statusCallback?.(ConnectionStatus.ERROR, 'Connection timeout');
-        this.disconnect();
-        return false;
-      }
-    }
-
-    // Connection established
-    statusCallback?.(ConnectionStatus.CONNECTED);
-
-    return true;
-  }
-
-  private waitForConnection(): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (!this.ws) {
-        resolve(false);
-        return;
-      }
-
-      if (this.ws.readyState === WebSocket.OPEN) {
-        resolve(true);
-        return;
-      }
-
-      const timeout = setTimeout(() => {
-        resolve(false);
-      }, this.CONNECTION_TIMEOUT);
-
-      const handleOpen = () => {
-        clearTimeout(timeout);
-        resolve(true);
-      };
-
-      this.ws.addEventListener('open', handleOpen);
-    });
-  }
-
-  private setupHandlers(): void {
-    if (!this.ws) return;
-
-    this.ws.addEventListener('open', () => {
-      logger.info('✅ WebSocket connected');
-    });
-
-    this.ws.addEventListener('close', () => {
-      logger.info('WebSocket closed');
-    });
-
-    this.ws.addEventListener('error', (error) => {
-      logger.error('WebSocket error:', error);
-    });
-
-    this.ws.addEventListener('message', (event) => {
-      logger.debug('Received:', event.data);
-    });
-  }
-
-  private startIdleTimer(): void {
-    this.idleTimeout = setTimeout(() => {
-      this.disconnect();
-      logger.info('🔌 Connection idle, disconnecting');
-    }, this.IDLE_DURATION);
-  }
-
-  private clearIdleTimer(): void {
-    if (this.idleTimeout) {
-      clearTimeout(this.idleTimeout);
-      this.idleTimeout = null;
-    }
-  }
-
-  private disconnect(): void {
-    this.clearIdleTimer();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-
-    logger.debug('🔌 WS client disconnected');
-  }
-
-  private get isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
   }
 }

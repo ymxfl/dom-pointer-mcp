@@ -191,7 +191,7 @@ export default class ElementPointerService {
               reject(translateRuntimeError(msg));
             } else if (!response?.success) {
               const msg = response?.error || 'unknown error';
-              logger.error('❌ Server rejected selection:', msg);
+              logger.error('❌ Daemon rejected selection:', msg);
               reject(new Error(msg));
             } else {
               logger.debug('✅ Selection sent successfully:', response);

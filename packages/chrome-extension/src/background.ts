@@ -1,11 +1,28 @@
-import { ConnectionStatus, PointerMessageType } from '@dom-pointer-mcp/shared/types';
+import {
+  ConnectionStatus,
+  PointerMessageType,
+  type BrowserResult,
+} from '@dom-pointer-mcp/shared/types';
 import logger from './utils/logger';
 import { ElementSenderService } from './services/element-sender-service';
 import { ExtensionConfig } from './utils/config';
 import ConfigStorageService from './services/config-storage-service';
+import { DebuggerService } from './services/debugger-service';
+import { NetworkCapture } from './services/network-capture';
+import { BrowserActionRunner } from './services/browser-action-runner';
+import { BrowserAutomationLifecycle } from './services/browser-automation-lifecycle';
 
 let elementSender: ElementSenderService;
 let currentConfig: ExtensionConfig;
+let automationLifecycle: BrowserAutomationLifecycle;
+
+const KEEPALIVE_ALARM = 'dom-pointer-automation-keepalive';
+
+function applyBrowserAutomationMode(enabled: boolean): void {
+  automationLifecycle.setEnabled(enabled, currentConfig.websocket.port).catch((error) => {
+    logger.warn('Automation lifecycle transition failed', error);
+  });
+}
 
 // Initialize when service worker starts
 async function initialize() {
@@ -14,9 +31,41 @@ async function initialize() {
   // Create the service (no connection on startup)
   elementSender = new ElementSenderService();
 
-  logger.info('🚀 DOM Pointer MCP background script loaded', {
+  const debuggerService = new DebuggerService();
+  const networkCapture = new NetworkCapture(debuggerService);
+  automationLifecycle = new BrowserAutomationLifecycle({
+    transport: elementSender,
+    debuggerClient: debuggerService,
+    networkCapture,
+    alarmName: KEEPALIVE_ALARM,
+  });
+  const runner = new BrowserActionRunner(debuggerService, networkCapture, {
+    isSessionTab: (tabId) => debuggerService.isAttached(tabId),
+    onNetworkEntry: (event) => {
+      elementSender.sendBrowserEvent(event, currentConfig.websocket.port).catch((error) => {
+        logger.warn('Browser network event delivery failed', error);
+      });
+    },
+  });
+
+  elementSender.onBrowserCommand((command) => {
+    runner.run(command).then(async (result) => {
+      automationLifecycle.trackCommand(command, result);
+      const response: BrowserResult = result.success
+        ? { requestId: command.requestId, success: true, result: result.result }
+        : { requestId: command.requestId, success: false, error: result.error };
+      await elementSender.sendBrowserResult(response, currentConfig.websocket.port);
+    }).catch((error) => {
+      logger.warn('Browser command result delivery failed', error);
+    });
+  });
+
+  applyBrowserAutomationMode(currentConfig.browserAutomation.enabled);
+
+  logger.info('DOM Pointer background loaded', {
     enabled: currentConfig.enabled,
     port: currentConfig.websocket.port,
+    browserAutomation: currentConfig.browserAutomation.enabled,
   });
 }
 
@@ -27,7 +76,13 @@ ConfigStorageService.onChange((newConfig: ExtensionConfig) => {
   logger.info('⚙️ Config changed:', newConfig);
 
   // Simply update the config - ElementSenderService handles port changes automatically
+  const automationChanged = currentConfig.browserAutomation.enabled
+    !== newConfig.browserAutomation.enabled;
+  const portChanged = currentConfig.websocket.port !== newConfig.websocket.port;
   currentConfig = newConfig;
+  if (automationChanged || (portChanged && newConfig.browserAutomation.enabled)) {
+    applyBrowserAutomationMode(newConfig.browserAutomation.enabled);
+  }
 
   if (newConfig.enabled) {
     logger.info('✅ Extension enabled');
@@ -36,14 +91,24 @@ ConfigStorageService.onChange((newConfig: ExtensionConfig) => {
   }
 });
 
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== KEEPALIVE_ALARM) return;
+  ready.then(() => {
+    if (!currentConfig.browserAutomation.enabled) return false;
+    return elementSender.connect(currentConfig.websocket.port);
+  }).catch((error) => {
+    logger.warn('Automation WebSocket reconnect failed', error);
+  });
+});
+
 // Listen for messages from content script
 chrome.runtime.onMessage
-  .addListener((request: any, sender: any, sendResponse: (response: any) => void) => {
+  .addListener((request, sender, sendResponse) => {
     if (request.type === 'CAPTURE_VISIBLE_TAB_SCREENSHOT') {
       ready.then(() => {
         const windowId = sender.tab?.windowId;
         chrome.tabs.captureVisibleTab(
-          windowId,
+          windowId ?? chrome.windows.WINDOW_ID_CURRENT,
           { format: 'png' },
           (dataUrl) => {
             if (chrome.runtime.lastError || !dataUrl) {
@@ -58,6 +123,33 @@ chrome.runtime.onMessage
         );
       }).catch((error) => {
         sendResponse({ success: false, error: (error as Error).message });
+      });
+      return true;
+    }
+
+    if (request.type === 'GET_AUTOMATION_STATUS') {
+      ready.then(() => {
+        sendResponse({
+          enabled: currentConfig.browserAutomation.enabled,
+          connected: elementSender.connected,
+        });
+      }).catch((error) => {
+        logger.warn('Automation status request failed', error);
+        sendResponse({ enabled: false, connected: false });
+      });
+      return true;
+    }
+
+    if (request.type === 'RECONNECT_AUTOMATION') {
+      ready.then(async () => {
+        if (currentConfig.browserAutomation.enabled) {
+          elementSender.keepAlive(true);
+          await elementSender.connect(currentConfig.websocket.port);
+        }
+        sendResponse({ connected: elementSender.connected });
+      }).catch((error) => {
+        logger.warn('Automation reconnect request failed', error);
+        sendResponse({ connected: false });
       });
       return true;
     }

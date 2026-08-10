@@ -22,13 +22,16 @@ export interface ExtensionConfig {
   trigger: {
     modifierKey: ModifierKey;
   };
+  browserAutomation: {
+    enabled: boolean;
+  };
 }
 
 const config: ExtensionConfig = {
   enabled: true,
   locale: 'zh',
   websocket: {
-    port: 7007,
+    port: 17007,
   },
   logger: {
     enabled: IS_DEV,
@@ -41,6 +44,9 @@ const config: ExtensionConfig = {
   },
   trigger: {
     modifierKey: 'Alt',
+  },
+  browserAutomation: {
+    enabled: true,
   },
 };
 
