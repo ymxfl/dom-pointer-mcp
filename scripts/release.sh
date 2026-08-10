@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Prepare a release: verify locally, create a changeset, commit, push.
 # CI (.github/workflows/release.yml) takes over from there:
-# opens a version-bump PR, and on merge publishes to npm + uploads the
-# Chrome extension zip to the GitHub Release.
 #
 # Two modes:
 #   pnpm release:prepare
 #     Interactive: changeset CLI prompts for bump type and summary.
 #
-#   pnpm release:prepare --type <patch|minor|major> --summary "<text>"
+#   pnpm release:prepare --package <server|extension> --type <patch|minor|major> --summary "<text>"
 #     Non-interactive: writes the changeset file directly. Convenient for
 #     agents that already know what kind of bump and what summary to write.
-#     Optional: --message "<commit msg>" to override the commit message.
+#     Defaults to the server package. Optional: --message "<commit msg>" to
+#     override the commit message.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,19 +23,27 @@ die()  { printf '%serror:%s %s\n' "$c_red" "$c_off" "$1" >&2; exit 1; }
 bump_type=""
 summary=""
 commit_message=""
+release_package="server"
+package_selected=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --type)    bump_type="${2:-}"; shift 2 ;;
     --summary) summary="${2:-}";   shift 2 ;;
     --message) commit_message="${2:-}"; shift 2 ;;
+    --package) release_package="${2:-}"; package_selected=true; shift 2 ;;
     -h|--help)
-      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d; s/^# \{0,1\}//'
       exit 0
       ;;
     *) die "Unknown arg: $1 (try --help)" ;;
   esac
 done
+
+case "$release_package" in
+  server|extension) ;;
+  *) die "--package must be server | extension (got: $release_package)" ;;
+esac
 
 # Validate non-interactive args together — both required or neither.
 if [ -n "$bump_type" ] || [ -n "$summary" ]; then
@@ -46,6 +53,10 @@ if [ -n "$bump_type" ] || [ -n "$summary" ]; then
     patch|minor|major) ;;
     *) die "--type must be patch | minor | major (got: $bump_type)" ;;
   esac
+fi
+
+if [ "$package_selected" = true ] && [ -z "$bump_type" ]; then
+  die "--package requires --type and --summary"
 fi
 
 # 1. Tree must be clean — version bumps happen on a clean base, not on top of WIP.
@@ -69,25 +80,19 @@ fi
 # 2. Local verification — same gates CI runs.
 step "Lint";      pnpm lint
 step "Typecheck"; pnpm typecheck
-step "Tests";     pnpm test
 step "Build";     pnpm build
+step "Tests";     pnpm test
+step "Branding";  pnpm test:branding
 
 # 3. Changeset — either write the file directly or hand off to changeset CLI.
 step "Creating changeset"
 if [ -n "$bump_type" ]; then
-  # Slug: short, unique, no Date.now reliance (use git short SHA + nanos from /dev/urandom).
-  rand_suffix=$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 8)
-  slug="release-${rand_suffix}"
+  slug=$(node scripts/release-helpers.mjs slug)
   new_changeset=".changeset/${slug}.md"
-  # server + chrome-extension are linked (.changeset/config.json), so listing
-  # the server package alone is enough — changeset bumps both together.
-  cat >"$new_changeset" <<EOF
----
-"@dom-pointer-mcp/server": ${bump_type}
----
-
-${summary}
-EOF
+  node scripts/release-helpers.mjs changeset \
+    --package "$release_package" \
+    --type "$bump_type" \
+    --summary "$summary" >"$new_changeset"
   printf '%swrote%s %s\n' "$c_dim" "$c_off" "$new_changeset"
 else
   printf '%sFollow the prompts. Pick the bump type and write a short summary.%s\n' "$c_dim" "$c_off"
