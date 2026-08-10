@@ -184,6 +184,12 @@ export enum PointerMessageType {
   HISTORY_GET_RESPONSE = 'history-get-response',
   HISTORY_CLEAR_REQUEST = 'history-clear-request',
   HISTORY_CLEAR_RESPONSE = 'history-clear-response',
+  BROWSER_CMD = 'browser-cmd',
+  BROWSER_ACK = 'browser-ack',
+  BROWSER_RESULT = 'browser-result',
+  BROWSER_EVENT = 'browser-event',
+  PING = 'ping',
+  EXTENSION_HELLO = 'extension-hello',
 }
 
 export interface PointerMessage {
@@ -200,3 +206,7 @@ export enum ConnectionStatus {
   SENT = 'sent',
   ERROR = 'error',
 }
+
+export * from './browser-command';
+export * from './browser-message';
+export * from './browser-network';
