@@ -1,101 +1,49 @@
-import WebSocketService from './services/websocket-service';
-import MCPService from './services/mcp-service';
-import SharedStateService from './services/shared-state-service';
-import ElementProcessor from './services/element-processor';
-import ScreenshotStorageService from './services/screenshot-storage-service';
+import { DaemonRuntime } from './daemon-runtime';
 import logger from './logger';
-import messageHandler from './message-handler';
 
-let sharedState: SharedStateService;
-let wsService: WebSocketService;
-let mcpService: MCPService;
-let elementProcessor: ElementProcessor;
-let screenshotStorage: ScreenshotStorageService;
+type StartOptions = {
+  readonly port: number;
+};
 
-function initializeServices(port: string | number): void {
-  sharedState = new SharedStateService();
-  wsService = new WebSocketService(port);
-  mcpService = new MCPService(sharedState);
-  elementProcessor = new ElementProcessor();
-  screenshotStorage = new ScreenshotStorageService();
+let activeRuntime: DaemonRuntime | null = null;
+
+async function stopActiveRuntime(): Promise<void> {
+  if (activeRuntime === null) return;
+  logger.info('👆 Shutting down DOM Pointer daemon...');
+  await activeRuntime.stop();
 }
 
-function setupMessageHandler(): void {
-  wsService.registerMessageHandler(
-    (type, data, respond) => messageHandler(type, data, respond, {
-      sharedState,
-      elementProcessor,
-      screenshotStorage,
-    }),
-  );
-}
-
-function performCleanup(): void {
-  if (wsService) {
-    wsService.stop();
-  }
-}
-
-function gracefulShutdown(): void {
-  logger.info('👆 Shutting down DOM Pointer MCP...');
-  process.exit(0); // Will trigger 'exit' event -> performCleanup()
-}
-
-function setupProcessHandlers(): void {
-  // Cleanup on ANY exit (catches process.exit, crashes, etc.)
-  process.on('exit', performCleanup);
-
-  // Handle graceful shutdown signals
-  process.on('SIGTERM', gracefulShutdown);
-  process.on('SIGINT', gracefulShutdown);
-  process.on('SIGHUP', gracefulShutdown);
-  process.on('SIGUSR2', gracefulShutdown); // For nodemon
-
-  // When the MCP client disconnects, stdin closes — exit to avoid orphan processes
-  process.stdin.on('end', gracefulShutdown);
-  process.stdin.on('close', gracefulShutdown);
-}
-
-function startWebSocketService(): void {
-  wsService.start().catch((error) => {
-    // WebSocket errors are non-fatal - MCP can still work
-    logger.error('WebSocket service error (non-fatal):', error);
+function handleShutdownSignal(): void {
+  stopActiveRuntime().catch((error) => {
+    logger.error('Failed to stop DOM Pointer daemon:', error);
+    process.exit(1);
   });
 }
 
-async function startMCPService(): Promise<void> {
-  await mcpService.start();
+function setupProcessHandlers(): void {
+  process.once('SIGTERM', handleShutdownSignal);
+  process.once('SIGINT', handleShutdownSignal);
+  process.once('SIGHUP', handleShutdownSignal);
+  process.once('SIGUSR2', handleShutdownSignal);
 }
 
-function handleStartupError(error: unknown): void {
-  logger.error('Failed to start MCP service (fatal):', error);
-  process.exit(1); // Will trigger cleanup via 'exit' event
-}
-
-async function startServices(): Promise<void> {
-  try {
-    // Start WebSocket in background (non-blocking)
-    startWebSocketService();
-
-    // Start MCP service (critical - must succeed)
-    await startMCPService();
-
-    logger.info('👆 DOM Pointer MCP started! Ready to point at elements.');
-  } catch (error) {
-    handleStartupError(error);
-  }
-}
-
-async function start(options: { port: number }) {
-  // Initialize services
-  initializeServices(options.port);
-
-  // Setup
-  setupMessageHandler();
+async function start(options: StartOptions): Promise<void> {
+  const runtime = new DaemonRuntime({
+    port: options.port,
+    onStopped: () => process.exit(0),
+  });
+  activeRuntime = runtime;
   setupProcessHandlers();
 
-  // Start services
-  await startServices();
+  try {
+    const address = await runtime.start();
+    logger.info(
+      `👆 DOM Pointer daemon on http://${address.host}:${address.port} (ws: /ws)`,
+    );
+  } catch (error) {
+    logger.error('Failed to start DOM Pointer daemon:', error);
+    process.exit(1);
+  }
 }
 
 export default start;
