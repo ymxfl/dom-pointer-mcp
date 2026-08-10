@@ -1,11 +1,11 @@
 {
-  "name": "dom-pointer-mcp-monorepo",
-  "description": "👆 DOM Pointer MCP - Point to DOM elements for your agentic coding tools",
+  "name": "dom-pointer",
+  "description": "DOM Pointer CLI and local daemon for browser element targeting",
   "private": true,
   "packageManager": "pnpm@10.15.0",
   "scripts": {
     "dev": "pnpm -r --parallel run dev",
-    "build": "pnpm -r run build",
+    "build": "pnpm --filter @dom-pointer-mcp/chrome-extension run build && pnpm --filter @dom-pointer-mcp/server run build",
     "lint": "eslint . --ext .ts,.tsx",
     "lint:fix": "eslint . --ext .ts,.tsx --fix",
     "test": "pnpm -r --filter='./packages/*' run --if-present test",
@@ -14,7 +14,10 @@
     "version": "changeset version",
     "release": "changeset publish",
     "release:prepare": "bash scripts/release.sh",
-    "claude:mcp:debug": "bash scripts/install-claude-user-debug-mcp.sh"
+    "test:docs": "node scripts/check-docs.mjs",
+    "test:branding": "node scripts/check-branding.mjs",
+    "test:supply-chain": "node --test scripts/release-helpers.test.mjs && node scripts/check-supply-chain.mjs",
+    "test:identity": "tsx packages/server/scripts/check-extension-identity.ts"
   },
   "devDependencies": {
     "@changesets/cli": "^2.27.9",
@@ -30,11 +33,11 @@
     "typescript": "catalog:"
   },
   "keywords": [
-    "mcp",
-    "ai",
-    "pointer",
+    "dom-pointer",
+    "cli",
+    "daemon",
     "browser",
-    "devtools",
+    "element-targeting",
     "typescript"
   ],
   "author": "ymxfl",

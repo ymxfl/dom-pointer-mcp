@@ -11,6 +11,13 @@ packages/shared/src/*.js
 packages/shared/src/*.js.map
 packages/shared/src/*.d.ts
 packages/shared/src/*.d.ts.map
+packages/server/extension/
+
+# Local browser / visual QA artifacts
+.playwright-mcp/
+.visual-qa-*.png
+visual-qa-*.json
+visual-qa-*.log
 
 # Test files
 packages/server/src/__tests__/tmp/
@@ -23,4 +30,3 @@ docs/superpowers/
 # Local IDE / agent state — should not be tracked
 .claude/settings.json
 .joycode/prompt.json
-
