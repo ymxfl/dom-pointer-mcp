@@ -1,141 +1,25 @@
-# DOM Pointer MCP 编译产物使用指南
+# DOM Pointer 本地编译产物使用指南
 
-本文档说明 `pnpm build` 后的产物如何使用。
+运行 `pnpm install` 与 `pnpm build` 后，使用以下产物：
 
-> 本文件随仓库维护，用于说明本地编译产物的使用方式。
+| 包 | 产物 |
+| --- | --- |
+| `@dom-pointer-mcp/server` | `packages/server/dist/cli.cjs` |
+| `@dom-pointer-mcp/chrome-extension` | `packages/chrome-extension/dist/` |
 
-## 编译产物概览
-
-执行 `pnpm install && pnpm build` 后，会在以下两个目录生成产物：
-
-| 包 | 产物路径 | 说明 |
-| --- | --- | --- |
-| `@dom-pointer-mcp/server` | `packages/server/dist/cli.cjs` | 独立的 Node CLI（已 bundle 全部依赖） |
-| `@dom-pointer-mcp/chrome-extension` | `packages/chrome-extension/dist/` | Chrome unpacked extension 目录 |
-
-两端通过 WebSocket（默认端口 `7007`）通信，必须先启动 server，扩展才能连上。
-
----
-
-## 一、Server（MCP 服务）
-
-### 1. 直接运行
+本地 CLI 的主命令是 `dom-pointer`。`dom-pointer-mcp` 仅保留为兼容命令名。
 
 ```bash
-# 启动 MCP server
-node packages/server/dist/cli.cjs start
-
-# 查看可用命令
-node packages/server/dist/cli.cjs --help
+node packages/server/dist/cli.cjs init
+node packages/server/dist/cli.cjs daemon status
+node packages/server/dist/cli.cjs agents init
+node packages/server/dist/cli.cjs pointed list --json
 ```
 
-常用命令：
+`init` 会将旧目录 `~/.dom-pointer-mcp` 的数据迁移到 `~/.dom-pointer`、部署扩展到稳定路径 `~/.dom-pointer/extension`、安装 Agent Skill 与补全，并启动守护进程。守护进程默认使用本机 `17007`。`init` 和浏览器 CLI 可启动或升级不可用的守护进程，扩展只会重连并在失败时提示运行守护进程命令。旧端口 `7007` 只在迁移时探测。
 
-```bash
-# 启动服务
-node packages/server/dist/cli.cjs start
+在 Chrome 的 `chrome://extensions/` 开启开发者模式，选择“加载已解压的扩展程序”，再选 `packages/chrome-extension/dist/` 或稳定路径 `~/.dom-pointer/extension`。部署后的 unpacked 扩展 ID 固定为 `gkafbfllhjnheodjmlalkcdlgdghdkoa`，Chrome Web Store ID 为 `jfhgaembhafbffidedhpkmnaajdfeiok`。刷新网页后，使用 `Option+Click`，Windows 使用 `Alt+Click`，圈选元素并发送说明。
 
-# 交互式安装/卸载：会询问 action / agents / scope / slash command
-node packages/server/dist/cli.cjs config
+使用 `/pointed` 让 Agent 读取选区，也可直接运行 `pointed execute|get|list|use|clear|install`。`--json` 输出稳定的英文 JSON 键，`--lang zh|en` 切换人类可读输出。用 `node packages/server/dist/cli.cjs browser --help` 查看完整浏览器动作及每个动作的详细语法，例如 `node packages/server/dist/cli.cjs browser navigate https://example.com`。
 
-# 非交互式安装单一 agent（保留旧用法）
-node packages/server/dist/cli.cjs config claude    # 也可以是 cursor / windsurf / codex / opencode / joycode / generic
-node packages/server/dist/cli.cjs config claude --scope project
-
-# 非交互式卸载
-node packages/server/dist/cli.cjs config --uninstall            # 进入交互式卸载
-node packages/server/dist/cli.cjs config --uninstall claude     # 卸载单个 agent（user scope）
-node packages/server/dist/cli.cjs config --uninstall claude --scope project
-```
-
-> 交互式卸载默认只清理 user scope。要清理 project scope，需要 `cd` 回原来安装的目录，再加上 `--scope project` 运行。
-
-常用选项：
-
-```
--l, --log-level <level>  日志级别 debug|info|warn|error（默认 info）
--s, --silent             关闭所有日志
--V, --version            打印版本
-```
-
-> 服务端日志统一走 stderr，stdout 留给 MCP 协议使用，避免与 AI 工具的 JSON-RPC 流冲突。
-
-### 2. 全局链接为 `dom-pointer-mcp` 命令
-
-```bash
-cd packages/server
-pnpm link --global
-
-# 之后即可直接调用
-dom-pointer-mcp start
-dom-pointer-mcp config
-```
-
-### 3. 在 AI 工具 MCP 配置中直接指向产物
-
-无需全局安装，在 Claude / Cursor 等工具的 MCP 配置文件中追加：
-
-```json
-{
-  "mcpServers": {
-    "pointer": {
-      "command": "node",
-      "args": [
-        "/absolute/path/to/dom-pointer-mcp/packages/server/dist/cli.cjs",
-        "start"
-      ]
-    }
-  }
-}
-```
-
-> 路径请改为你本机的绝对路径。
-> 或者使用上面的 `config` 命令让 CLI 自动写入（推荐，1.0 起所有 MCP 注册都是增量合并，不会覆盖你现有的配置）。
-
----
-
-## 二、Chrome 扩展
-
-`packages/chrome-extension/dist/` 是一个 unpacked extension 目录（包含 `manifest.json` 与编译后的 `background.js`、`content.js`、`popup.*`、`extractor-main.js`（MAIN world）、图标、样式等）。
-
-加载步骤：
-
-1. 浏览器打开 `chrome://extensions/`
-2. 右上角开启 **Developer mode（开发者模式）**
-3. 点击 **Load unpacked（加载已解压的扩展程序）**
-4. 选择当前仓库下的 `packages/chrome-extension/dist` 目录
-
-加载后即可在工具栏看到 DOM Pointer MCP 图标。点击图标可以看到 server 可达性指示（🟢 / 🔴）、端口设置以及 Recheck 按钮。
-
----
-
-## 三、联动使用流程
-
-1. 启动 server：
-   ```bash
-   node packages/server/dist/cli.cjs start
-   ```
-2. 在 Chrome 中加载上面的 unpacked extension。
-3. 在任意网页：
-   - `Option+Click`（macOS）/ `Alt+Click`（Windows）选中元素，可继续点其它元素叠加为一个 batch。
-   - 第一次选中后会出现浮动 note panel，输入你想让 AI 做什么。
-   - **Send**（`⌘/Ctrl+Enter`）发送 `{ userNote, elements: [...] }` 到 server；**Copy** 复制同样的内容到剪贴板；**×** 关闭。
-4. 在已配置 MCP 的 AI 工具（Claude/Cursor/Windsurf/Codex/Opencode/Joycode，或通过"其他 Agent"通用配置接入的 agent）中，调用 `get-pointed-element` 工具即可读取当前选中 batch。可选参数：
-   - `textDetail`：`0|1|2`（默认 `2`），控制每个元素文本的详略。
-   - `cssLevel`：`0|1|2|3`（默认 `1`），控制每个元素的 CSS 详略。
-
----
-
-## 四、常见问题
-
-- **`esbuild: command not found` / 构建失败**
-  先执行 `pnpm install` 安装依赖，再 `pnpm build`。
-- **扩展弹窗显示 "Server unreachable"**
-  确认 server 已启动，弹窗里端口与服务端绑定端口一致；改完端口点 **Save** 会自动重新探测。
-- **`get-pointed-element` 返回旧格式 / 报错**
-  扩展和 Server 独立发版，不要求版本号完全相同；请将两边升级到 Release Notes 标注的兼容版本。
-- **重新构建**
-  ```bash
-  pnpm build           # 全量构建
-  pnpm -r --parallel run dev   # 开发模式（watch）
-  ```
+扩展和 server 独立发布，Release zip 可从 GitHub Releases 下载。版本不必相同，以 Release Notes 中的兼容要求为准。

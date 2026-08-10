@@ -1,66 +1,36 @@
-# Privacy Policy for DOM Pointer MCP Chrome Extension
+# Privacy Policy for the DOM Pointer Chrome Extension
 
-**Last Updated:** 2026-06-04
+**Last updated:** 2026-08-10
 
 ## Overview
 
-DOM Pointer MCP is a developer tool Chrome extension that allows users to select DOM elements in the browser and send their metadata to a locally running MCP server for AI-assisted development. This extension is designed with privacy in mind — all data stays on your local machine.
+DOM Pointer is a developer extension that lets you select browser DOM elements and send their context to the DOM Pointer daemon running on your own machine.
 
-## Data Collection
+## Data collection and handling
 
-**DOM Pointer MCP does not collect, transmit, or store any personal data to external servers.**
+DOM Pointer does not collect, track, or send personal data to an external DOM Pointer service. It does not use analytics, cookies, browsing-history collection, or credential collection.
 
-Specifically, this extension:
+When you point at an element with Option or Alt click, the extension may process its tag, attributes, text, styles, size, position, optional screenshot, reference images, and available framework component details. Browser automation can process page DOM content and evaluate page JavaScript when you request those actions. Network capture can process request URLs, metadata, request bodies, and optional response bodies for the browser tab you choose.
 
-- Does **not** collect personal information
-- Does **not** use analytics or tracking
-- Does **not** send data to any remote server
-- Does **not** use cookies
-- Does **not** collect browsing history
-- Does **not** collect authentication credentials or form data
+This information travels only through a local WebSocket connection to the DOM Pointer daemon at `127.0.0.1`, using port `17007` by default. DOM Pointer does not transmit it to an external DOM Pointer service. A page, browser extension, coding agent, or other software you choose to use may have its own separate network behavior and privacy policy.
 
-## Data Handling
+## Preferences and local data
 
-When you select a DOM element using the extension (via Option/Alt+Click), the following information about that element is extracted locally:
+DOM Pointer stores preferences in `chrome.storage.sync`, including enablement, local port, trigger key, interface language, behavior settings, and browser automation settings. If you are signed in to Chrome and have Chrome Sync enabled, Chrome may sync these preferences through your Chrome Sync account and browser infrastructure.
 
-- HTML tag name, id, class names, and attributes
-- Text content of the selected element
-- CSS styles (at the level you choose)
-- Position and dimensions
-- Framework component information (React/Vue component name and source file, if available)
-
-This data is sent **exclusively to a locally running MCP server on your own machine** (default: `localhost:7007`) via WebSocket. The data never leaves your local network.
-
-## Local Storage
-
-The extension uses Chrome's `storage` API solely to persist your configuration preferences:
-
-- Whether the extension is enabled or disabled
-- The trigger key setting (Option/Alt/Ctrl/Command)
-- The local WebSocket port number
-- The UI language preference (Chinese/English)
-- Whether to clear selection after sending
-
-No user data, browsing data, or DOM element data is stored persistently.
+DOM Pointer does not place selection payloads, screenshots, reference images, or network-capture buffers in `chrome.storage.sync`. Selection history and runtime state are kept locally under `~/.dom-pointer`. Browser automation and network-capture data are retained in memory only for the active session and are cleaned up when automation is detached, disabled, or the extension service worker ends. Selections remain locally until you clear them or a configured cleanup action removes them.
 
 ## Permissions
 
-- **`activeTab`**: Used to inject the content script that enables DOM element selection on the current page.
-- **`storage`**: Used to save your extension configuration preferences locally.
-- **Host permission (`<all_urls>`)**: Required for the content script to function on any webpage you choose to use the extension on. The content script only activates when you interact with the extension.
+- `activeTab` enables selection on the page you use.
+- `storage` saves preferences in Chrome storage.
+- `<all_urls>` allows the content script to work on pages you choose. It cannot run on browser-internal pages that prohibit content scripts.
+- `debugger` attaches Chrome DevTools Protocol access to tabs that you explicitly automate. It supports page navigation, DOM inspection, JavaScript evaluation, input actions, screenshots, and optional network capture.
+- `tabs` reads and controls tab metadata needed for browser automation, including listing, creating, closing, and selecting tabs.
+- `alarms` keeps an explicitly attached automation session alive and schedules reconnect work for the local daemon connection.
 
-## Third-Party Services
+## Changes and contact
 
-This extension does not integrate with or send data to any third-party services.
+Policy updates change the date above. Questions can be filed at https://github.com/ymxfl/dom-pointer-mcp/issues.
 
-## Changes to This Policy
-
-If we make changes to this privacy policy, we will update the "Last Updated" date above.
-
-## Contact
-
-If you have questions about this privacy policy, please open an issue at: https://github.com/ymxfl/dom-pointer-mcp/issues
-
-## Open Source
-
-DOM Pointer MCP is open source under the MIT License. You can review the full source code at: https://github.com/ymxfl/dom-pointer-mcp
+DOM Pointer is open source under the MIT License: https://github.com/ymxfl/dom-pointer-mcp

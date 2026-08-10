@@ -18,43 +18,54 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: '20'
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.15.0
 
       - name: Update npm for OIDC support
-        # npm 12 requires Node >=22; npm 11.5.1 supports OIDC and Node 20.
         run: npm install -g npm@11.5.1
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run tests
-        run: pnpm test
+      - name: Verify supply-chain controls
+        run: pnpm test:supply-chain
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm typecheck
 
       - name: Build all packages
         run: pnpm build
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Verify branding architecture
+        run: pnpm test:branding
 
       - name: Copy README for npm package
         run: cp README.md packages/server/README.md
 
       - name: Attest Build Provenance
-        uses: actions/attest-build-provenance@v3.0.0
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
         with:
           subject-path: 'packages/*/dist/**'
 
       - name: Create Release Pull Request or Publish to npm
         id: changesets
-        uses: changesets/action@v1
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1
         with:
           publish: pnpm release
         env:
@@ -71,6 +82,7 @@ jobs:
           git add packages/chrome-extension/src/manifest.json
           git diff --staged --quiet || git commit -m "Update Chrome extension manifest version"
           git push origin changeset-release/main
+          git checkout "$GITHUB_SHA"
 
       - name: Clean up copied README
         run: rm -f packages/server/README.md
@@ -112,7 +124,7 @@ jobs:
 
       - name: Upload Chrome extension to release
         if: steps.ext-version.outputs.changed == 'true'
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           tag_name: ${{ steps.release-tag.outputs.tag }}
           files: dom-pointer-mcp-chrome-extension.zip
@@ -134,4 +146,3 @@ jobs:
       #     client-secret: ${{ secrets.CHROME_CLIENT_SECRET }}
       #     refresh-token: ${{ secrets.CHROME_REFRESH_TOKEN }}
       #     publish: true
-

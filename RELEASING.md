@@ -1,75 +1,19 @@
 # 发布流程
 
-本项目使用 [changesets](https://github.com/changesets/changesets) 管理版本和发布。
+本项目使用 [Changesets](https://github.com/changesets/changesets) 管理版本。三个 workspace 为 `@dom-pointer-mcp/server`、`@dom-pointer-mcp/chrome-extension` 和 `@dom-pointer-mcp/shared`。
 
-## 包发布方式
+| 包 | 发布方式 |
+| --- | --- |
+| `@dom-pointer-mcp/server` | 发布到 npm |
+| `@dom-pointer-mcp/chrome-extension` | GitHub Release zip 附件 |
+| `@dom-pointer-mcp/shared` | 随依赖关系发布 |
 
-| 包 | 发布目标 |
-|----|----------|
-| `@dom-pointer-mcp/server` | npm |
-| `@dom-pointer-mcp/chrome-extension` | GitHub Release (zip 附件) |
+扩展是 `private: true`，与 server 独立版本发布。不要要求两者使用相同版本号。
 
-## 完整发布步骤
+1. 从 `origin/main` 创建分支。
+2. 使用发布助手为需要发布的包创建 Changeset。默认目标是 server，例如 `pnpm release:prepare --type patch --summary "修复说明"`。发布扩展时显式指定包，例如 `pnpm release:prepare --package extension --type patch --summary "修复说明"`。可选值为 `server` 和 `extension`，类型为 `patch`、`minor` 或 `major`。
+3. 提交 PR，CI 必须通过 `pnpm lint`、`pnpm typecheck`、`pnpm build` 和 `pnpm test`。
+4. 合并 PR 后，审核并合并 Changesets 创建的 Version Packages PR。
+5. server 版本变更会发布 npm 包。扩展版本变更会独立创建扩展 tag 并上传 zip，即使没有 npm 包发布。
 
-### 1. 创建修复/功能分支
-
-```bash
-git checkout -b <type>/<description> origin/main
-```
-
-### 2. 编写 changeset
-
-在 `.changeset/` 下创建文件，声明受影响的包和版本级别：
-
-```markdown
----
-"@dom-pointer-mcp/chrome-extension": patch
----
-
-修复描述
-```
-
-bump 级别：`patch`（修复）、`minor`（新功能）、`major`（破坏性变更）。
-
-### 3. 提交并创建 PR
-
-```bash
-git add .
-git commit -m "fix(scope): 描述"
-git push -u origin <branch>
-gh pr create --title "..." --body "..."
-```
-
-### 4. 合并 PR
-
-CI 通过后 squash merge：
-
-```bash
-gh pr merge <number> --squash
-```
-
-### 5. 合并 Version Packages PR
-
-合并到 main 后，changeset bot 会自动创建 **Version Packages** PR，内容包括：
-- 版本号 bump
-- CHANGELOG 更新
-- chrome-extension 的 manifest.json 版本同步
-
-确认内容无误后合并：
-
-```bash
-gh pr merge <number> --squash
-```
-
-### 6. 自动发布
-
-合并 Version Packages PR 后，CI 自动执行：
-- **server 版本变更** → 发布到 npm + 打包 chrome-extension zip 上传到 GitHub Release
-- **仅 chrome-extension 版本变更** → 独立检测步骤创建 tag 并上传 zip
-
-## 注意事项
-
-- changeset 和 commit message 统一使用**中文**
-- 分支始终基于 `origin/main` 创建，避免 stale base
-- chrome-extension 是 `private: true` 包，changeset 的 `published` 输出不会反映其发布状态，由 CI 中的独立检测步骤处理
-- 发版前检查 README 是否需要同步更新
+发布前检查 README 是否需要更新。扩展 Release 同时使用其版本的纯数字 tag 和 `@dom-pointer-mcp/chrome-extension@<version>` tag；server 使用 npm 及 `@dom-pointer-mcp/server@<version>` tag。不要用某个包的版本或 tag 替代另一个包的版本或 tag。
