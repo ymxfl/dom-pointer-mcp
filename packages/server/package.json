@@ -1,6 +1,6 @@
 {
   "name": "@dom-pointer-mcp/server",
-  "version": "1.8.1",
+  "version": "2.0.0",
   "description": "DOM Pointer CLI and local daemon for browser element targeting",
   "repository": {
     "type": "git",

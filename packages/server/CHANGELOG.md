@@ -1,5 +1,11 @@
 # @dom-pointer-mcp/server
 
+## 2.0.0
+
+### Major Changes
+
+- ed82370: 将 DOM Pointer CLI 与守护进程打包为自包含 npm 包，并随服务端分发 Chrome 扩展构建产物。
+
 ## 1.8.1
 
 ### Patch Changes
